@@ -8,8 +8,7 @@ import { getFinancialYear, formatCurrency } from '../utils/financialYear';
 import toast from 'react-hot-toast';
 import { useApp } from '../context/AppContext';
 
-const MATERIALS = ['Iron Scrap', 'Steel Scrap', 'Copper', 'Brass', 'Aluminium',
-  'Stainless Steel', 'MS Scrap', 'Cast Iron', 'SS Scrap', 'Other'];
+import { MATERIALS, normalizeMaterial } from '../utils/materials';
 
 const EMPTY_ITEM = { materialType: '', weight: '', weightUnit: 'kg', ratePerKg: '', taxableAmount: '' };
 
@@ -111,7 +110,7 @@ export default function SaleForm() {
       const payload = {
         ...form,
         // Primary fields — first item for backward compat
-        materialType: items.map(i => i.materialType).join(', '),
+        materialType: [...new Set(items.map(i => normalizeMaterial(i.materialType)))].join(', '),
         weight:       items.reduce((s, i) => s + (parseFloat(i.weight) || 0), 0),
         weightUnit:   items[0].weightUnit,
         ratePerKg:    items[0].ratePerKg,
@@ -119,7 +118,7 @@ export default function SaleForm() {
         lineItems: JSON.stringify(
           items.map((item, idx) => ({
             srNo:          idx + 1,
-            materialType:  item.materialType,
+            materialType:  normalizeMaterial(item.materialType),
             weight:        parseFloat(item.weight) || 0,
             weightUnit:    item.weightUnit,
             ratePerKg:     parseFloat(item.ratePerKg) || 0,
@@ -220,8 +219,9 @@ export default function SaleForm() {
                     name="materialType"
                     value={item.materialType}
                     onChange={e => handleItemChange(index, e)}
+                    onBlur={() => setItems(prev => prev.map((it, i) => i === index ? { ...it, materialType: normalizeMaterial(it.materialType) } : it))}
                     className="w-full px-3 py-2 text-sm rounded-lg border border-gray-300 dark:border-gray-700 bg-white dark:bg-gray-800/50 text-gray-900 dark:text-white focus:outline-none focus:border-orange-400 focus:ring-2 focus:ring-orange-500/20"
-                    placeholder="MS Scrap"
+                    placeholder="M. S. Scrap"
                     required
                   />
                   <datalist id={`materials-${index}`}>

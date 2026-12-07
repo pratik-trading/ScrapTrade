@@ -59,7 +59,7 @@ export default function LotDetail() {
         ...prev,
         purchase: purchaseId,
         weight: p.weight,
-        rate: p.ratePerKg,
+        rate: p.weight ? +(p.taxableAmount / p.weight).toFixed(2) : p.ratePerKg,
         amount: p.totalAmount,
       }));
     } else {
@@ -74,7 +74,7 @@ export default function LotDetail() {
         ...prev,
         sale: saleId,
         weight: s.weight,
-        rate: s.ratePerKg,
+        rate: s.weight ? +(s.taxableAmount / s.weight).toFixed(2) : s.ratePerKg,
         amount: s.totalAmount,
       }));
     } else {
@@ -83,12 +83,22 @@ export default function LotDetail() {
   };
 
   // Auto calculate amount when weight/rate change
+  // Amount is always the value INCLUDING GST (and TCS / freight), like the bill total.
+  //  - weight changed → bill total × (weight / bill weight)   (part of a bill mapped to this lot)
+  //  - rate changed   → weight × rate × (bill total / bill taxable amount)
+  const calcAmount = (bill, field, w, r) => {
+    if (!bill) return (w * r).toFixed(2);
+    if (field === 'weight') return bill.weight ? ((bill.totalAmount * w) / bill.weight).toFixed(2) : (w * r).toFixed(2);
+    const factor = bill.taxableAmount ? bill.totalAmount / bill.taxableAmount : 1;
+    return (w * r * factor).toFixed(2);
+  };
+
   const handlePurchaseFormChange = (field, value) => {
     const updated = { ...purchaseForm, [field]: value };
     if (field === 'weight' || field === 'rate') {
       const w = parseFloat(field === 'weight' ? value : updated.weight) || 0;
       const r = parseFloat(field === 'rate' ? value : updated.rate) || 0;
-      updated.amount = (w * r).toFixed(2);
+      updated.amount = calcAmount(purchases.find(p => p._id === purchaseForm.purchase), field, w, r);
     }
     setPurchaseForm(updated);
   };
@@ -98,7 +108,7 @@ export default function LotDetail() {
     if (field === 'weight' || field === 'rate') {
       const w = parseFloat(field === 'weight' ? value : updated.weight) || 0;
       const r = parseFloat(field === 'rate' ? value : updated.rate) || 0;
-      updated.amount = (w * r).toFixed(2);
+      updated.amount = calcAmount(sales.find(s => s._id === saleForm.sale), field, w, r);
     }
     setSaleForm(updated);
   };
@@ -155,6 +165,17 @@ export default function LotDetail() {
     } catch { toast.error('Failed to remove'); }
   };
 
+  // One row per material of the bill (a bill with several materials shows each material with its own weight and rate).
+  // Weights are scaled to the part of the bill mapped to this lot.
+  const billLines = (bill, entry) => {
+    const items = bill?.lineItems || [];
+    if (items.length > 1) {
+      const frac = bill.weight ? entry.weight / bill.weight : 1;
+      return items.map(li => ({ material: li.materialType, weight: li.weight * frac, rate: li.ratePerKg }));
+    }
+    return [{ material: bill?.materialType || '—', weight: entry.weight, rate: entry.rate }];
+  };
+
   // Already linked IDs to prevent duplicates
   const linkedPurchaseIds = lot?.purchases?.map(p => p.purchase?._id) || [];
   const linkedSaleIds = lot?.sales?.map(s => s.sale?._id) || [];
@@ -191,8 +212,8 @@ export default function LotDetail() {
           { label: 'Buy Weight', val: `${lot.totalPurchaseWeight?.toFixed(2)} kg`, color: 'text-gray-900 dark:text-white' },
           { label: 'Sell Weight', val: `${lot.totalSaleWeight?.toFixed(2)} kg`, color: 'text-gray-900 dark:text-white' },
           { label: 'Wt. Difference', val: `${lot.weightDifference > 0 ? '+' : ''}${lot.weightDifference?.toFixed(2)} kg`, color: lot.weightDifference < 0 ? 'text-red-500' : 'text-green-500' },
-          { label: 'Purchase Cost', val: formatCurrency(lot.totalPurchaseCost), color: 'text-orange-600 dark:text-orange-400' },
-          { label: 'Sale Revenue', val: formatCurrency(lot.totalSaleRevenue), color: 'text-blue-600 dark:text-blue-400' },
+          { label: 'Purchase (incl. GST)', val: formatCurrency(lot.totalPurchaseCost), color: 'text-orange-600 dark:text-orange-400' },
+          { label: 'Sale (incl. GST)', val: formatCurrency(lot.totalSaleRevenue), color: 'text-blue-600 dark:text-blue-400' },
         ].map(({ label, val, color }) => (
           <Card key={label} className="p-4 text-center">
             <div className="text-xs text-gray-500 dark:text-gray-400 mb-1">{label}</div>
@@ -202,21 +223,30 @@ export default function LotDetail() {
       </div>
 
       {/* Profit Banner */}
-      <div className={`rounded-xl p-5 border flex items-center justify-between ${lot.profit >= 0
+      <div className={`rounded-xl p-5 border flex items-center justify-between ${lot.netProfit >= 0
         ? 'bg-green-50 dark:bg-green-500/5 border-green-200 dark:border-green-500/20'
         : 'bg-red-50 dark:bg-red-500/5 border-red-200 dark:border-red-500/20'}`}>
         <div>
           <div className="text-xs font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wider mb-1">
-            {lot.profit >= 0 ? '📈 Net Profit' : '📉 Net Loss'}
+            {lot.netProfit >= 0 ? '📈 Net Profit (excl. GST)' : '📉 Net Loss (excl. GST)'}
           </div>
-          <div className={`text-3xl font-display font-bold ${lot.profit >= 0 ? 'text-green-600 dark:text-green-400' : 'text-red-600 dark:text-red-400'}`}>
-            {formatCurrency(lot.profit)}
+          <div className={`text-3xl font-display font-bold ${lot.netProfit >= 0 ? 'text-green-600 dark:text-green-400' : 'text-red-600 dark:text-red-400'}`}>
+            {formatCurrency(lot.netProfit)}
+          </div>
+          <div className="text-xs text-gray-500 dark:text-gray-400 mt-1">
+            Sale {formatCurrency(lot.totalSaleNet)} − Purchase {formatCurrency(lot.totalPurchaseNet)}, both before GST
           </div>
         </div>
-        <div className="text-right">
-          <div className="text-xs text-gray-500 dark:text-gray-400 mb-1">Profit Margin</div>
-          <div className={`text-2xl font-display font-bold ${lot.profit >= 0 ? 'text-green-600 dark:text-green-400' : 'text-red-600 dark:text-red-400'}`}>
-            {lot.profitPercent}%
+        <div className="text-right space-y-2">
+          <div>
+            <div className="text-xs text-gray-500 dark:text-gray-400 mb-0.5">Net Margin</div>
+            <div className={`text-2xl font-display font-bold ${lot.netProfit >= 0 ? 'text-green-600 dark:text-green-400' : 'text-red-600 dark:text-red-400'}`}>
+              {lot.netProfitPercent}%
+            </div>
+          </div>
+          <div>
+            <div className="text-xs text-gray-500 dark:text-gray-400 mb-0.5">Margin incl. GST</div>
+            <div className="text-sm font-mono font-semibold text-gray-700 dark:text-gray-300">{formatCurrency(lot.marginInclGst ?? lot.profit)}</div>
           </div>
         </div>
       </div>
@@ -240,7 +270,7 @@ export default function LotDetail() {
             No purchase bills linked. Click "Link Purchase" to add.
           </div>
         ) : (
-          <Table headers={['Bill No', 'Party', 'Date', { label: 'Weight (kg)', right: true }, { label: 'Rate/kg', right: true }, { label: 'Amount', right: true }, '']}>
+          <Table headers={['Bill No', 'Party', 'Date', 'Material', { label: 'Weight (kg)', right: true }, { label: 'Rate/kg (before GST)', right: true }, { label: 'Amount (incl. GST)', right: true }, '']}>
             {lot.purchases.map(entry => (
               <tr key={entry._id} className="hover:bg-orange-50/50 dark:hover:bg-orange-500/5">
                 <td className="py-3 px-4 text-sm font-mono text-gray-900 dark:text-white">
@@ -252,11 +282,14 @@ export default function LotDetail() {
                 <td className="py-3 px-4 text-sm text-gray-500 dark:text-gray-400">
                   {formatDate(entry.purchase?.billDate)}
                 </td>
+                <td className="py-3 px-4 text-sm text-gray-700 dark:text-gray-300">
+                  {billLines(entry.purchase, entry).map((l, i) => <div key={i}>{l.material}</div>)}
+                </td>
                 <td className="py-3 px-4 text-sm font-mono text-right text-gray-900 dark:text-white">
-                  {entry.weight?.toFixed(2)}
+                  {billLines(entry.purchase, entry).map((l, i) => <div key={i}>{Number(l.weight).toFixed(2)}</div>)}
                 </td>
                 <td className="py-3 px-4 text-sm font-mono text-right text-gray-600 dark:text-gray-400">
-                  ₹{entry.rate}
+                  {billLines(entry.purchase, entry).map((l, i) => <div key={i}>₹{l.rate}</div>)}
                 </td>
                 <td className="py-3 px-4 text-sm font-mono text-right font-semibold text-orange-600 dark:text-orange-400">
                   {formatCurrency(entry.amount)}
@@ -273,7 +306,7 @@ export default function LotDetail() {
             ))}
             {/* Total row */}
             <tr className="bg-orange-50 dark:bg-orange-500/5 border-t border-orange-200 dark:border-orange-500/20">
-              <td colSpan={3} className="py-2 px-4 text-xs font-semibold text-orange-700 dark:text-orange-400 uppercase tracking-wide">Total</td>
+              <td colSpan={4} className="py-2 px-4 text-xs font-semibold text-orange-700 dark:text-orange-400 uppercase tracking-wide">Total</td>
               <td className="py-2 px-4 text-sm font-mono text-right font-bold text-orange-700 dark:text-orange-400">{lot.totalPurchaseWeight?.toFixed(2)}</td>
               <td />
               <td className="py-2 px-4 text-sm font-mono text-right font-bold text-orange-700 dark:text-orange-400">{formatCurrency(lot.totalPurchaseCost)}</td>
@@ -302,7 +335,7 @@ export default function LotDetail() {
             No sale bills linked. Click "Link Sale" to add.
           </div>
         ) : (
-          <Table headers={['Bill No', 'Party', 'Date', { label: 'Weight (kg)', right: true }, { label: 'Rate/kg', right: true }, { label: 'Amount', right: true }, '']}>
+          <Table headers={['Bill No', 'Party', 'Date', 'Material', { label: 'Weight (kg)', right: true }, { label: 'Rate/kg (before GST)', right: true }, { label: 'Amount (incl. GST)', right: true }, '']}>
             {lot.sales.map(entry => (
               <tr key={entry._id} className="hover:bg-blue-50/50 dark:hover:bg-blue-500/5">
                 <td className="py-3 px-4 text-sm font-mono text-gray-900 dark:text-white">
@@ -314,11 +347,14 @@ export default function LotDetail() {
                 <td className="py-3 px-4 text-sm text-gray-500 dark:text-gray-400">
                   {formatDate(entry.sale?.billDate)}
                 </td>
+                <td className="py-3 px-4 text-sm text-gray-700 dark:text-gray-300">
+                  {billLines(entry.sale, entry).map((l, i) => <div key={i}>{l.material}</div>)}
+                </td>
                 <td className="py-3 px-4 text-sm font-mono text-right text-gray-900 dark:text-white">
-                  {entry.weight?.toFixed(2)}
+                  {billLines(entry.sale, entry).map((l, i) => <div key={i}>{Number(l.weight).toFixed(2)}</div>)}
                 </td>
                 <td className="py-3 px-4 text-sm font-mono text-right text-gray-600 dark:text-gray-400">
-                  ₹{entry.rate}
+                  {billLines(entry.sale, entry).map((l, i) => <div key={i}>₹{l.rate}</div>)}
                 </td>
                 <td className="py-3 px-4 text-sm font-mono text-right font-semibold text-blue-600 dark:text-blue-400">
                   {formatCurrency(entry.amount)}
@@ -335,7 +371,7 @@ export default function LotDetail() {
             ))}
             {/* Total row */}
             <tr className="bg-blue-50 dark:bg-blue-500/5 border-t border-blue-200 dark:border-blue-500/20">
-              <td colSpan={3} className="py-2 px-4 text-xs font-semibold text-blue-700 dark:text-blue-400 uppercase tracking-wide">Total</td>
+              <td colSpan={4} className="py-2 px-4 text-xs font-semibold text-blue-700 dark:text-blue-400 uppercase tracking-wide">Total</td>
               <td className="py-2 px-4 text-sm font-mono text-right font-bold text-blue-700 dark:text-blue-400">{lot.totalSaleWeight?.toFixed(2)}</td>
               <td />
               <td className="py-2 px-4 text-sm font-mono text-right font-bold text-blue-700 dark:text-blue-400">{formatCurrency(lot.totalSaleRevenue)}</td>
@@ -372,13 +408,13 @@ export default function LotDetail() {
           <div className="grid grid-cols-3 gap-3">
             <Input label="Weight (kg) *" type="number" step="0.01" value={purchaseForm.weight}
               onChange={e => handlePurchaseFormChange('weight', e.target.value)} placeholder="0.00" required />
-            <Input label="Rate/kg *" type="number" step="0.01" value={purchaseForm.rate}
+            <Input label="Rate/kg (before GST) *" type="number" step="0.01" value={purchaseForm.rate}
               onChange={e => handlePurchaseFormChange('rate', e.target.value)} placeholder="0.00" required />
-            <Input label="Amount (₹) *" type="number" step="0.01" value={purchaseForm.amount}
+            <Input label="Amount incl. GST (₹) *" type="number" step="0.01" value={purchaseForm.amount}
               onChange={e => handlePurchaseFormChange('amount', e.target.value)} placeholder="Auto" required />
           </div>
           <p className="text-xs text-gray-500 dark:text-gray-400">
-            You can adjust weight/rate if only part of the purchase is mapped to this lot.
+            If only part of the bill goes to this lot, change the weight: the amount (incl. GST) is worked out in proportion to the bill total.
           </p>
           <div className="flex gap-3 justify-end pt-2">
             <Button type="button" variant="secondary" onClick={() => setAddPurchaseModal(false)}>Cancel</Button>
@@ -414,13 +450,13 @@ export default function LotDetail() {
           <div className="grid grid-cols-3 gap-3">
             <Input label="Weight (kg) *" type="number" step="0.01" value={saleForm.weight}
               onChange={e => handleSaleFormChange('weight', e.target.value)} placeholder="0.00" required />
-            <Input label="Rate/kg *" type="number" step="0.01" value={saleForm.rate}
+            <Input label="Rate/kg (before GST) *" type="number" step="0.01" value={saleForm.rate}
               onChange={e => handleSaleFormChange('rate', e.target.value)} placeholder="0.00" required />
-            <Input label="Amount (₹) *" type="number" step="0.01" value={saleForm.amount}
+            <Input label="Amount incl. GST (₹) *" type="number" step="0.01" value={saleForm.amount}
               onChange={e => handleSaleFormChange('amount', e.target.value)} placeholder="Auto" required />
           </div>
           <p className="text-xs text-gray-500 dark:text-gray-400">
-            You can adjust weight/rate if only part of the sale is mapped to this lot.
+            If only part of the bill goes to this lot, change the weight: the amount (incl. GST) is worked out in proportion to the bill total.
           </p>
           <div className="flex gap-3 justify-end pt-2">
             <Button type="button" variant="secondary" onClick={() => setAddSaleModal(false)}>Cancel</Button>

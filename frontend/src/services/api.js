@@ -103,6 +103,7 @@ export const reportAPI = {
     window.open(`${base}/reports/sales/export?${qs}`, '_blank');
   },
   partyTrades: (params) => api.get('/reports/party-trades', { params }),
+  lots: (params) => api.get('/reports/lots', { params }),
 };
 
 export default api;

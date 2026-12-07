@@ -4,7 +4,7 @@ import { lotAPI } from '../services/lotAPI';
 import { Button, Input, Select, Card } from '../components/ui';
 import toast from 'react-hot-toast';
 
-const MATERIALS = ['Iron Scrap', 'Steel Scrap', 'Copper', 'Brass', 'Aluminium', 'Stainless Steel', 'MS Scrap', 'Cast Iron', 'Other'];
+import { MATERIALS, normalizeMaterial } from '../utils/materials';
 
 export default function LotForm() {
   const { id } = useParams();
@@ -72,8 +72,9 @@ export default function LotForm() {
               list="lot-materials"
               value={form.materialType}
               onChange={e => setForm(p => ({ ...p, materialType: e.target.value }))}
+              onBlur={() => setForm(p => ({ ...p, materialType: normalizeMaterial(p.materialType) }))}
               className="w-full px-3 py-2 text-sm rounded-lg border border-gray-300 dark:border-gray-700 bg-white dark:bg-gray-800/50 text-gray-900 dark:text-white focus:outline-none focus:border-orange-400 focus:ring-2 focus:ring-orange-500/20"
-              placeholder="Iron Scrap"
+              placeholder="M. S. Scrap"
               required
             />
             <datalist id="lot-materials">

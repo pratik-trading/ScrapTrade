@@ -36,12 +36,19 @@ export default function Dashboard() {
       </div>
 
       {/* Stats */}
-      <div className="grid grid-cols-2 lg:grid-cols-5 gap-4">
-        <StatCard label="Total Purchases" value={formatCurrency(data.totalPurchases)} sub={`${data.purchaseCount} bills`} color="orange" icon="↓" />
-        <StatCard label="Total Sales" value={formatCurrency(data.totalSales)} sub={`${data.saleCount} bills`} color="blue" icon="↑" />
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+        <StatCard label="Total Purchases" value={formatCurrency(data.totalPurchases)} sub={`${data.purchaseCount} bills · incl. GST`} color="orange" icon="↓" />
+        <StatCard label="Total Sales" value={formatCurrency(data.totalSales)} sub={`${data.saleCount} bills · incl. GST`} color="blue" icon="↑" />
         <StatCard label="Payables" value={formatCurrency(data.totalPayables)} sub="To suppliers" color="red" icon="⚠" />
         <StatCard label="Receivables" value={formatCurrency(data.totalReceivables)} sub="From customers" color="green" icon="✓" />
-        <StatCard label="Profit" value={formatCurrency(data.profit)} sub="Sales - Purchases" color="purple" icon="₹" />
+      </div>
+
+      {/* Profit boxes */}
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+        <StatCard label="Margin incl. GST" value={formatCurrency(data.marginInclTaxes)} sub="Sales − Purchases, both incl. taxes" color="purple" icon="₹" />
+        <StatCard label="GST Payable" value={formatCurrency(data.gstPayable)} sub={`Output ${formatCurrency(data.outputGst)} − Input ${formatCurrency(data.inputGst)}`} color="orange" icon="%" />
+        <StatCard label="TCS Paid" value={formatCurrency(data.tcsPaid)} sub="Collected from us on purchases" color="blue" icon="T" />
+        <StatCard label="Net Profit" value={formatCurrency(data.netProfit)} sub="Sales − Purchases, both before GST" color="green" icon="◎" />
       </div>
 
       {/* Charts Row 1 */}
@@ -67,7 +74,8 @@ export default function Dashboard() {
 
         {/* Material wise */}
         <Card className="p-5">
-          <h3 className="font-display font-semibold text-gray-900 dark:text-white mb-4">Material-wise Profit</h3>
+          <h3 className="font-display font-semibold text-gray-900 dark:text-white mb-1">Material-wise Net Profit</h3>
+          <p className="text-xs text-gray-500 dark:text-gray-400 mb-3">Sales − purchases of each material, before GST (all bills of the year)</p>
           {data.materialWise.length === 0 ? (
             <div className="flex items-center justify-center h-48 text-gray-400 text-sm">No data</div>
           ) : (
@@ -75,9 +83,9 @@ export default function Dashboard() {
               <BarChart data={data.materialWise.slice(0, 8)} layout="vertical" barSize={12}>
                 <CartesianGrid strokeDasharray="3 3" stroke="#1f2937" horizontal={false} />
                 <XAxis type="number" tickFormatter={currencyFormatter} tick={{ fontSize: 11, fill: '#6b7280' }} />
-                <YAxis type="category" dataKey="material" tick={{ fontSize: 11, fill: '#6b7280' }} width={70} />
+                <YAxis type="category" dataKey="material" tick={{ fontSize: 11, fill: '#6b7280' }} width={110} />
                 <Tooltip formatter={(val) => formatCurrency(val)} contentStyle={{ background: '#1e293b', border: '1px solid #334155', borderRadius: '8px', fontSize: '12px' }} />
-                <Bar dataKey="profit" fill="#10b981" radius={[0, 4, 4, 0]} name="Profit">
+                <Bar dataKey="profit" fill="#10b981" radius={[0, 4, 4, 0]} name="Net Profit">
                   {data.materialWise.map((entry, i) => (
                     <Cell key={i} fill={entry.profit >= 0 ? '#10b981' : '#ef4444'} />
                   ))}

@@ -6,7 +6,7 @@ import { Button, Card, Table, EmptyState, Spinner, ConfirmDialog, Select } from 
 import { formatCurrency } from '../utils/financialYear';
 import toast from 'react-hot-toast';
 
-const MATERIALS = ['Iron Scrap', 'Steel Scrap', 'Copper', 'Brass', 'Aluminium', 'Stainless Steel', 'MS Scrap', 'Cast Iron', 'Other'];
+import { MATERIALS } from '../utils/materials';
 
 const LotStatusBadge = ({ status }) => {
   const config = {
@@ -50,7 +50,8 @@ export default function Lots() {
     } catch (err) { toast.error(err.response?.data?.message || 'Delete failed'); }
   };
 
-  const totalProfit = lots.reduce((s, l) => s + (l.profit || 0), 0);
+  const totalMargin = lots.reduce((s, l) => s + (l.marginInclGst ?? l.profit ?? 0), 0);
+  const totalNetProfit = lots.reduce((s, l) => s + (l.netProfit || 0), 0);
   const totalPurchaseCost = lots.reduce((s, l) => s + (l.totalPurchaseCost || 0), 0);
   const totalSaleRevenue = lots.reduce((s, l) => s + (l.totalSaleRevenue || 0), 0);
 
@@ -66,19 +67,25 @@ export default function Lots() {
         <Button onClick={() => navigate('/lots/new')}>+ New Lot</Button>
       </div>
 
-      <div className="grid grid-cols-3 gap-4">
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
         <Card className="p-4 text-center">
-          <div className="text-xs text-gray-500 dark:text-gray-400 mb-1">Total Purchase Cost</div>
+          <div className="text-xs text-gray-500 dark:text-gray-400 mb-1">Total Purchase (incl. GST)</div>
           <div className="text-xl font-display font-bold text-orange-600 dark:text-orange-400">{formatCurrency(totalPurchaseCost)}</div>
         </Card>
         <Card className="p-4 text-center">
-          <div className="text-xs text-gray-500 dark:text-gray-400 mb-1">Total Sale Revenue</div>
+          <div className="text-xs text-gray-500 dark:text-gray-400 mb-1">Total Sale (incl. GST)</div>
           <div className="text-xl font-display font-bold text-blue-600 dark:text-blue-400">{formatCurrency(totalSaleRevenue)}</div>
         </Card>
         <Card className="p-4 text-center">
-          <div className="text-xs text-gray-500 dark:text-gray-400 mb-1">Total Profit</div>
-          <div className={`text-xl font-display font-bold ${totalProfit >= 0 ? 'text-green-600 dark:text-green-400' : 'text-red-600 dark:text-red-400'}`}>
-            {formatCurrency(totalProfit)}
+          <div className="text-xs text-gray-500 dark:text-gray-400 mb-1">Margin incl. GST</div>
+          <div className={`text-xl font-display font-bold ${totalMargin >= 0 ? 'text-green-600 dark:text-green-400' : 'text-red-600 dark:text-red-400'}`}>
+            {formatCurrency(totalMargin)}
+          </div>
+        </Card>
+        <Card className="p-4 text-center">
+          <div className="text-xs text-gray-500 dark:text-gray-400 mb-1">Net Profit (excl. GST)</div>
+          <div className={`text-xl font-display font-bold ${totalNetProfit >= 0 ? 'text-green-600 dark:text-green-400' : 'text-red-600 dark:text-red-400'}`}>
+            {formatCurrency(totalNetProfit)}
           </div>
         </Card>
       </div>
@@ -111,10 +118,11 @@ export default function Lots() {
             { label: 'Buy Wt.', right: true },
             { label: 'Sell Wt.', right: true },
             { label: 'Wt. Diff', right: true },
-            { label: 'Cost', right: true },
-            { label: 'Revenue', right: true },
-            { label: 'Profit', right: true },
-            'Margin', 'Status', 'Actions'
+            { label: 'Purchase (incl. GST)', right: true },
+            { label: 'Sale (incl. GST)', right: true },
+            { label: 'Margin incl. GST', right: true },
+            { label: 'Net Profit', right: true },
+            'Net %', 'Status', 'Actions'
           ]}>
             {lots.map(lot => (
               <tr key={lot._id} className="hover:bg-gray-50 dark:hover:bg-gray-800/30 transition-colors">
@@ -137,12 +145,15 @@ export default function Lots() {
                 </td>
                 <td className="py-3 px-4 text-sm font-mono text-right text-orange-600 dark:text-orange-400">{formatCurrency(lot.totalPurchaseCost)}</td>
                 <td className="py-3 px-4 text-sm font-mono text-right text-blue-600 dark:text-blue-400">{formatCurrency(lot.totalSaleRevenue)}</td>
-                <td className={`py-3 px-4 text-sm font-mono text-right font-bold ${lot.profit >= 0 ? 'text-green-600 dark:text-green-400' : 'text-red-600 dark:text-red-400'}`}>
-                  {formatCurrency(lot.profit)}
+                <td className={`py-3 px-4 text-sm font-mono text-right ${lot.profit >= 0 ? 'text-green-600 dark:text-green-400' : 'text-red-600 dark:text-red-400'}`}>
+                  {formatCurrency(lot.marginInclGst ?? lot.profit)}
+                </td>
+                <td className={`py-3 px-4 text-sm font-mono text-right font-bold ${lot.netProfit >= 0 ? 'text-green-600 dark:text-green-400' : 'text-red-600 dark:text-red-400'}`}>
+                  {formatCurrency(lot.netProfit)}
                 </td>
                 <td className="py-3 px-4 text-sm text-center">
-                  <span className={`text-xs font-mono font-bold ${lot.profit >= 0 ? 'text-green-600 dark:text-green-400' : 'text-red-500'}`}>
-                    {lot.profitPercent}%
+                  <span className={`text-xs font-mono font-bold ${lot.netProfit >= 0 ? 'text-green-600 dark:text-green-400' : 'text-red-500'}`}>
+                    {lot.netProfitPercent}%
                   </span>
                 </td>
                 <td className="py-3 px-4"><LotStatusBadge status={lot.status} /></td>
@@ -158,6 +169,7 @@ export default function Lots() {
           </Table>
         )}
       </Card>
+      <p className="text-xs text-gray-500 dark:text-gray-400">Margin incl. GST = sale − purchase, both with GST. Net Profit = sale − purchase before GST (freight on purchases counted as cost).</p>
 
       <ConfirmDialog
         open={!!deleteId}
