@@ -1,5 +1,8 @@
 const Purchase = require('../models/Purchase');
 const Sale = require('../models/Sale');
+const Lot = require('../models/Lot');
+const { entryNet } = require('../utils/lotMath');
+const { normalizeMaterial } = require('../utils/materials');
 const toCSV = (headers, rows) => {
   const headerLine = headers.join(',');
   const rowLines = rows.map(row => headers.map(h => {
@@ -141,7 +144,7 @@ exports.getPartyTrades = async (req, res) => {
       const weight = num(it.weight);
       const rate = num(it.ratePerKg);
       return {
-        material: it.materialType || b.materialType || '',
+        material: normalizeMaterial(it.materialType || b.materialType || ''),
         weight,
         unit: it.weightUnit || b.weightUnit || 'kg',
         rate,
@@ -189,5 +192,104 @@ exports.getPartyTrades = async (req, res) => {
     count: bills.length,
     bills,
     summary,
+  });
+};
+
+
+// GET /api/reports/lots
+//   ?financialYear=2025-2026                 → lots whose financial year matches (same as the Lots page)
+//   ?financialYear=2025-2026&quarter=Q1      → only bills dated inside that quarter
+//   ?startDate=YYYY-MM-DD&endDate=YYYY-MM-DD → only bills dated inside that range (also used for current / previous month)
+// Weights, rates and amounts are the values mapped in each lot, so totals match the Lots page.
+exports.getLotReport = async (req, res) => {
+  const { financialYear, quarter, startDate, endDate } = req.query;
+
+  const query = { createdBy: req.user._id };
+  let from = null, to = null;
+  if (startDate || endDate) {
+    if (startDate) from = new Date(startDate);
+    if (endDate) { to = new Date(endDate); to.setHours(23, 59, 59, 999); }
+  } else if (financialYear) {
+    if (quarter) {
+      const r = quarterRange(financialYear, quarter);
+      if (!r) return res.status(400).json({ success: false, message: 'Invalid quarter / financial year.' });
+      from = r.from; to = r.to;
+    } else {
+      query.financialYear = financialYear;
+    }
+  }
+  const inRange = d => (!from || d >= from) && (!to || d <= to);
+
+  const docs = await Lot.find(query)
+    .populate({ path: 'purchases.purchase', populate: { path: 'party', select: 'name' } })
+    .populate({ path: 'sales.sale', populate: { path: 'party', select: 'name' } })
+    .sort({ createdAt: 1 });
+
+  const row = (e, bill, kind) => {
+    const src = Array.isArray(bill.lineItems) && bill.lineItems.length ? bill.lineItems : [bill];
+    const net = r2(entryNet(e, kind));                       // mapped amount without GST (see utils/lotMath.js)
+    const amount = num(e.amount);                            // as mapped in the lot (includes GST)
+    // TCS paid on this purchase, in proportion to the part of the bill mapped to the lot
+    const tcs = kind === 'purchase' && num(bill.totalAmount) ? r2((num(bill.tcsAmount) * amount) / num(bill.totalAmount)) : 0;
+
+    // one line per material, with its own weight and rate; amounts are split by each material's share of the bill
+    const frac = src.length > 1 && num(bill.weight) ? num(e.weight) / num(bill.weight) : 1;
+    const base = src.reduce((t, l) => t + (num(l.taxableAmount) || num(l.weight) * num(l.ratePerKg)), 0);
+    const lines = src.map(l => {
+      const share = src.length === 1 ? 1 : base ? (num(l.taxableAmount) || num(l.weight) * num(l.ratePerKg)) / base : 1 / src.length;
+      return {
+        material: normalizeMaterial(l.materialType || bill.materialType),
+        weight: src.length === 1 ? num(e.weight) : r2(num(l.weight) * frac),
+        rate: src.length === 1 ? num(e.rate) : num(l.ratePerKg),
+        amount: r2(amount * share), net: r2(net * share), tcs: r2(tcs * share),
+      };
+    });
+    return {
+      id: e._id, billDate: bill.billDate, billNumber: bill.billNumber,
+      party: bill.party?.name || '',
+      material: [...new Set(lines.map(l => l.material).filter(Boolean))].join(', '),
+      weight: num(e.weight),
+      rate: src.length > 1 && num(bill.weight) ? r2(num(bill.taxableAmount) / num(bill.weight)) : num(e.rate),   // average before-GST rate for multi-material bills
+      amount, net, tcs, lines,
+    };
+  };
+  const byDate = (a, b) => new Date(a.billDate) - new Date(b.billDate);
+  const sum = (rows, k) => r2(rows.reduce((s, r) => s + r[k], 0));
+  const names = rows => [...new Set(rows.map(r => r.party).filter(Boolean))];
+
+  const lots = [];
+  for (const l of docs) {
+    // entries whose bill was deleted populate as null — skip them
+    const purchases = l.purchases.filter(e => e.purchase && inRange(e.purchase.billDate)).map(e => row(e, e.purchase, 'purchase')).sort(byDate);
+    const sales = l.sales.filter(e => e.sale && inRange(e.sale.billDate)).map(e => row(e, e.sale, 'sale')).sort(byDate);
+    if (!purchases.length && !sales.length) continue;
+
+    const purchaseWeight = sum(purchases, 'weight'), saleWeight = sum(sales, 'weight');
+    const purchaseAmount = sum(purchases, 'amount'), saleAmount = sum(sales, 'amount');
+    const purchaseNet = sum(purchases, 'net'), saleNet = sum(sales, 'net');
+    // same status rule as the Lots page
+    const status = saleWeight === 0 ? 'Unsold' : saleWeight < purchaseWeight ? 'Partial' : 'Fully Sold';
+
+    lots.push({
+      id: l._id, name: l.lotNumber, material: normalizeMaterial(l.materialType), financialYear: l.financialYear,
+      suppliers: names(purchases), customers: names(sales),
+      purchases, sales,
+      purchaseWeight, purchaseAmount, saleWeight, saleAmount,
+      purchaseNet, saleNet, tcsPaid: sum(purchases, 'tcs'),
+      profit: r2(saleAmount - purchaseAmount),   // margin including GST
+      netProfit: r2(saleNet - purchaseNet),      // revenue without GST − buying price without GST
+      unsoldWeight: r2(purchaseWeight - saleWeight),
+      status,
+      firstTrade: [...purchases, ...sales].reduce((m, r) => (!m || new Date(r.billDate) < new Date(m) ? r.billDate : m), null),
+      firstDate: [...purchases, ...sales].reduce((m, r) => (!m || new Date(r.billDate) < new Date(m) ? r.billDate : m), null),   // first bill of the lot
+      lastDate: [...purchases, ...sales].reduce((m, r) => (!m || new Date(r.billDate) > new Date(m) ? r.billDate : m), null),    // last bill of the lot
+    });
+  }
+  lots.sort((a, b) => new Date(a.firstTrade) - new Date(b.firstTrade));
+
+  const tot = k => r2(lots.reduce((s, l) => s + l[k], 0));
+  res.json({
+    success: true, count: lots.length, lots,
+    summary: { purchaseWeight: tot('purchaseWeight'), purchaseAmount: tot('purchaseAmount'), saleWeight: tot('saleWeight'), saleAmount: tot('saleAmount'), profit: tot('profit'), netProfit: tot('netProfit'), tcsPaid: tot('tcsPaid'), unsoldWeight: tot('unsoldWeight') },
   });
 };

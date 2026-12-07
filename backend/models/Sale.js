@@ -1,5 +1,8 @@
 const mongoose = require('mongoose');
 const paymentSchema = require('./Payment');
+const { syncLotsPlugin } = require('../utils/syncLots');
+
+const { materialsPlugin } = require('../utils/materials');
 
 const lineItemSchema = new mongoose.Schema({
   srNo:          { type: Number },
@@ -69,5 +72,9 @@ saleSchema.virtual('isOverdue').get(function () {
 
 saleSchema.set('toJSON', { virtuals: true });
 saleSchema.set('toObject', { virtuals: true });
+
+saleSchema.plugin(materialsPlugin);
+saleSchema.plugin(syncLotsPlugin, { kind: 'sale' });
+
 
 module.exports = mongoose.model('Sale', saleSchema);

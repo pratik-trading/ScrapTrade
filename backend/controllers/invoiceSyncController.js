@@ -76,7 +76,7 @@ exports.syncInvoice = async (req, res) => {
     invoiceNumber: billNumber,
     invoiceGenerated: true,
     party: party._id,
-    materialType: lineItems[0].materialType + (lineItems.length > 1 ? ` +${lineItems.length - 1} more` : ''),
+    materialType: [...new Set(lineItems.map(l => l.materialType))].join(', '),   // cleaned to official names by the Sale model
     weight: totalQty, weightUnit: 'kg',
     ratePerKg: totalQty ? r2(taxable / totalQty) : 0,
     lineItems,
